@@ -200,7 +200,9 @@ Add this to the bottom of `train.py` so you can run it from the terminal:
 
 ```python
 if __name__ == "__main__":
-    train("../data/shakespeare.txt")
+    from pathlib import Path
+    data_path = Path(__file__).resolve().parents[1] / "data" / "shakespeare.txt"
+    train(data_path)
 ```
 
 This calls the training function with the default config (6L/6H/384D, 5000 steps) and the included Shakespeare dataset. You can customize the model by passing different arguments:
@@ -208,7 +210,11 @@ This calls the training function with the default config (6L/6H/384D, 5000 steps
 ```python
 if __name__ == "__main__":
     import sys
-    data_path = sys.argv[1] if len(sys.argv) > 1 else "../data/shakespeare.txt"
+    from pathlib import Path
+
+    data_path = sys.argv[1] if len(sys.argv) > 1 else str(
+        Path(__file__).resolve().parents[1] / "data" / "shakespeare.txt"
+    )
     train(data_path)
 ```
 

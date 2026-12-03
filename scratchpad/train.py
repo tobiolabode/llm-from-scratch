@@ -145,6 +145,22 @@ def train(data_path, max_steps=5000, batch_size=64,
                 "itos": itos,
             }, f"checkpoint_{step}.pt")
 
+        # Save the best trained checkpoint so far.
+        if step > 0 and val_loss < best_val_loss:
+            best_val_loss = val_loss
+            torch.save({
+                "step": step,
+                "val_loss": val_loss,
+                "seed": seed,
+                "model_state_dict": model.state_dict(),
+                "config": config,
+                "stoi": stoi,
+                "itos": itos,
+            }, "checkpoint_best.pt")
+            tqdm.write(f"Saved best checkpoint (val loss: {val_loss:.4f})")
+
+            model.train()
+
     # --- save final checkpoint and loss log ---
     torch.save({
         "step": max_steps,
@@ -169,4 +185,3 @@ if __name__ == "__main__":
 #     import sys
 #     data_path = sys.argv[1] if len(sys.argv) > 1 else "../data/shakespeare.txt"
 #     train(data_path)
-            

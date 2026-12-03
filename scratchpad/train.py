@@ -1,3 +1,32 @@
+"""Train a small character-level GPT model.
+
+Glossary
+--------
+Token
+    The smallest unit the model reads. This project uses one character per token.
+stoi / itos
+    "String to integer" maps each character to its token ID; "integer to string"
+    maps token IDs back to characters. They are inverse lookup dictionaries.
+vocab_size
+    Number of distinct characters (and therefore possible token IDs).
+block_size
+    Maximum number of context tokens presented to the model at once.
+batch_size
+    Number of token sequences processed together in one training step.
+n_embd
+    Size of each token's learned embedding vector and the model's hidden vectors.
+n_head
+    Number of attention heads used in each transformer block.
+n_layer
+    Number of transformer blocks stacked in the model.
+Embedding
+    A learned vector representing a token ID. The model adds a position embedding
+    to each token embedding so it can also use the token's position in the sequence.
+x / y
+    A training example and its targets: y is x shifted one token to the left, so
+    the model learns to predict the next character at every position.
+"""
+
 from pathlib import Path
 
 import torch
@@ -8,16 +37,20 @@ def load_data(filepath, block_size, batch_size, device):
     with open(filepath, 'r', encoding='utf-8') as f:
         text = f.read()
 
+    # Build a character-level vocabulary and the two directions of its lookup.
     chars = sorted(set(text))
     vocab_size = len(chars)
     stoi = {c: i for i, c in enumerate(chars)}
     itos = {i: c for c, i in stoi.items()}
 
+    # Turn each character into its integer token ID for model input.
     tokens = torch.tensor([stoi[c] for c in text], dtype=torch.long, device=device)
     print(f"Loaded {len(tokens)} tokens from {filepath}. Vocab size: {vocab_size}")
 
     def get_batch(split_tokens):
-        ix = torch.randint(0, len(split_tokens) - block_size - 1, (batch_size,)) # why do we have shape?
+        # Pick batch_size starting positions; each position selects one sequence.
+        ix = torch.randint(0, len(split_tokens) - block_size - 1, (batch_size,))
+        # x has shape (batch_size, block_size); y contains each x sequence's next tokens.
         x = torch.stack([split_tokens[i:i+block_size] for i in ix]).to(device)
         y = torch.stack([split_tokens[i+1:i+block_size+1] for i in ix]).to(device)
         return x, y
@@ -74,6 +107,7 @@ def train(data_path, max_steps=5000, batch_size=64,
     config = GPTConfig(
         vocab_size=vocab_size,
         block_size=block_size,
+        # Transformer architecture: depth, parallel attention heads, and vector width.
         n_layer=n_layer,
         n_head=n_head,
         n_embd=n_embd,

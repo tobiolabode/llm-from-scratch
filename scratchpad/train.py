@@ -96,6 +96,7 @@ def train(data_path, max_steps=5000, batch_size=64,
           n_layer=6, n_head=6, n_embd=384, block_size=256, seed=42):
     torch.manual_seed(seed)
     print(f"using seed: {seed}")
+    data_path = Path(data_path).expanduser().resolve()
     device = get_device()
     print(f"Using device: {device}")
 
@@ -122,8 +123,26 @@ def train(data_path, max_steps=5000, batch_size=64,
     min_lr = 1e-4
     warmup_steps = 100
 
-    loss_log = {"steps": [], "train": [], "val": [] }
+    loss_log = {
+        "run": {
+            "dataset_path": str(data_path),
+            "seed": seed,
+            "max_steps": max_steps,
+            "batch_size": batch_size,
+            "model": {
+                "n_layer": n_layer,
+                "n_head": n_head,
+                "n_embd": n_embd,
+                "block_size": block_size,
+                "vocab_size": vocab_size,
+            },
+        },
+        "steps": [],
+        "train": [],
+        "val": [],
+    }
     best_val_loss = float('inf')
+    best_val_step = None
 
 
     pbar = tqdm(range(max_steps), desc="Training")
@@ -139,10 +158,25 @@ def train(data_path, max_steps=5000, batch_size=64,
                     val_losses.append(loss.item())
             val_loss = sum(val_losses) / len(val_losses)
             tqdm.write(f"Step {step:5d}: Validation loss: {val_loss:.4f}")
-            model.train()
 
             loss_log["steps"].append(step)
             loss_log["val"].append(val_loss)
+
+            if step > 0 and val_loss < best_val_loss:
+                best_val_loss = val_loss
+                best_val_step = step
+                torch.save({
+                    "step": step,
+                    "val_loss": val_loss,
+                    "seed": seed,
+                    "model_state_dict": model.state_dict(),
+                    "config": config,
+                    "stoi": stoi,
+                    "itos": itos,
+                }, "checkpoint_best.pt")
+                tqdm.write(f"Saved best checkpoint (val loss: {val_loss:.4f})")
+
+            model.train()
 
         # ----- update learning rate -----
         lr = get_lr(step, warmup_steps, max_steps, max_lr, min_lr)
@@ -179,22 +213,6 @@ def train(data_path, max_steps=5000, batch_size=64,
                 "itos": itos,
             }, f"checkpoint_{step}.pt")
 
-        # Save the best trained checkpoint so far.
-        if step > 0 and val_loss < best_val_loss:
-            best_val_loss = val_loss
-            torch.save({
-                "step": step,
-                "val_loss": val_loss,
-                "seed": seed,
-                "model_state_dict": model.state_dict(),
-                "config": config,
-                "stoi": stoi,
-                "itos": itos,
-            }, "checkpoint_best.pt")
-            tqdm.write(f"Saved best checkpoint (val loss: {val_loss:.4f})")
-
-            model.train()
-
     # --- save final checkpoint and loss log ---
     torch.save({
         "step": max_steps,
@@ -204,8 +222,15 @@ def train(data_path, max_steps=5000, batch_size=64,
         "itos": itos,
     }, "checkpoint_final.pt")
 
+    loss_log["summary"] = {
+        "completed_steps": max_steps,
+        "best_val_loss": best_val_loss if best_val_step is not None else None,
+        "best_val_step": best_val_step,
+        "final_train_loss": loss_log["train"][-1] if loss_log["train"] else None,
+    }
+
     with open("loss_log.json", "w") as f:
-        json.dump(loss_log, f)
+        json.dump(loss_log, f, indent=2)
 
     return model, stoi, itos
 

@@ -228,7 +228,7 @@ if __name__ == "__main__":
 
 **Checkpointing**: Save model state periodically. Checkpoints include `stoi`/`itos` so you can generate text from a saved model without the original data. A final checkpoint is saved as `checkpoint_final.pt` at the end of training.
 
-**Loss log**: Training and validation losses are saved to `loss_log.json` so you can plot loss curves after training (see Part 5).
+**Loss log**: Training and validation losses are saved to `loss_log.json` so you can plot loss curves after training (see Part 5). The log also records the resolved dataset path, seed, model settings, and a summary with completed steps, final training loss, and best validation loss/step.
 
 ## What Loss Numbers Mean (Character-Level, vocab=65)
 

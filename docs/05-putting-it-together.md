@@ -23,7 +23,7 @@ If you're using Colab instead of a local setup:
 2. Go to **Runtime → Change runtime type → GPU (T4)**
 3. Install dependencies in the first cell:
    ```python
-   !pip install -q torch numpy tqdm tiktoken
+   !pip install -q torch numpy tqdm tiktoken matplotlib
    ```
 4. Download Shakespeare:
    ```python
@@ -95,32 +95,33 @@ Train with `block_size=128` vs `block_size=512`. Longer context lets the model c
 
 Try `3e-4` (conservative), `1e-3` (default), `3e-3` (aggressive). The right LR depends on your model size and data.
 
-## Monitoring Training
+## Plotting Training Loss
 
-The training loop saves `loss_log.json`. You can plot it with any tool:
+The training loop saves one training loss per step and a validation loss every 100
+steps in `loss_log.json`. From the `scratchpad/` directory, create a plot with:
 
-```python
-# pip install matplotlib
-import json, matplotlib.pyplot as plt
+```bash
+python ../plot_losses.py loss_log.json
+```
 
-with open("loss_log.json") as f:
-    log = json.load(f)
+This writes `loss_curve.png` in the current directory. You can choose a different
+input, output path, or moving-average width:
 
-plt.figure(figsize=(10, 6))
-plt.plot(log["steps"], log["train"], alpha=0.3, label="train")
-plt.xlabel("Step")
-plt.ylabel("Loss")
-plt.legend()
-plt.savefig("loss_curve.png")
-plt.show()
+```bash
+python ../plot_losses.py loss_log.json --output experiment-1.png --smooth-window 200
 ```
 
 ### What to Look For
 
 - **Train loss not decreasing**: Learning rate too low, or a bug
-- **Train loss decreasing, val loss increasing**: Overfitting — more data or smaller model
+- **Train loss keeps decreasing while validation loss rises**: Overfitting — try more data, a smaller model, or stopping near the lowest validation loss
 - **Loss spikes**: Reduce learning rate or check gradient clipping
 - **Loss plateaus**: Model has learned what it can. More data or bigger model
+
+The training curve is noisy because each point comes from a different batch; the
+plot also shows a moving average to make its overall direction easier to compare
+with the validation curve. Validation is measured less frequently, so it appears
+at its own recorded step numbers.
 
 ## Now: The Competition
 

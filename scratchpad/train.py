@@ -28,6 +28,8 @@ x / y
 """
 
 from pathlib import Path
+import argparse
+from datetime import datetime
 
 import torch
 from model import GPT, GPTConfig
@@ -93,7 +95,24 @@ import json
 from tqdm import tqdm
 
 def train(data_path, max_steps=5000, batch_size=64,
-          n_layer=6, n_head=6, n_embd=384, block_size=256, seed=42):
+          n_layer=6, n_head=6, n_embd=384, block_size=256, seed=42,
+          max_lr=1e-3, min_lr=1e-4, warmup_steps=100,
+          eval_interval=100, eval_batches=20, output_dir=None):
+    if max_steps < 1:
+        raise ValueError("max_steps must be at least 1.")
+    if max_lr <= 0 or min_lr <= 0 or min_lr > max_lr:
+        raise ValueError("Learning rates must be positive, with min_lr <= max_lr.")
+    if warmup_steps < 0:
+        raise ValueError("warmup_steps cannot be negative.")
+    if eval_interval < 1 or eval_batches < 1:
+        raise ValueError("eval_interval and eval_batches must be at least 1.")
+
+    run_dir = Path(output_dir).expanduser().resolve() if output_dir else Path.cwd()
+    if output_dir:
+        run_dir.mkdir(parents=True, exist_ok=True)
+        if any(run_dir.iterdir()):
+            raise FileExistsError(f"Output directory is not empty: {run_dir}")
+
     torch.manual_seed(seed)
     print(f"using seed: {seed}")
     data_path = Path(data_path).expanduser().resolve()
@@ -117,25 +136,41 @@ def train(data_path, max_steps=5000, batch_size=64,
     model = GPT(config).to(device)
     print(f"Model: {n_layer} layers, {n_head} heads, {n_embd} embedding size, {vocab_size} vocab size")
 
-    optimizer = torch.optim.AdamW(model.parameters(), lr=1e-3, weight_decay=0.01)
+    optimizer = torch.optim.AdamW(model.parameters(), lr=max_lr, weight_decay=0.01)
 
-    max_lr = 1e-3
-    min_lr = 1e-4
-    warmup_steps = 100
-
+    training_settings = {
+        "max_steps": max_steps,
+        "batch_size": batch_size,
+        "seed": seed,
+        "learning_rate": {
+            "max_lr": max_lr,
+            "min_lr": min_lr,
+            "warmup_steps": warmup_steps,
+            "schedule": "linear warmup then cosine decay",
+        },
+        "evaluation": {
+            "interval": eval_interval,
+            "batches": eval_batches,
+        },
+        "sample": {
+            "prompt": "To be or not to be",
+            "max_new_tokens": 100,
+            "temperature": 0.8,
+            "top_k": 40,
+            "interval": eval_interval,
+        },
+        "model": {
+            "n_layer": n_layer,
+            "n_head": n_head,
+            "n_embd": n_embd,
+            "block_size": block_size,
+            "vocab_size": vocab_size,
+        },
+    }
     loss_log = {
         "run": {
             "dataset_path": str(data_path),
-            "seed": seed,
-            "max_steps": max_steps,
-            "batch_size": batch_size,
-            "model": {
-                "n_layer": n_layer,
-                "n_head": n_head,
-                "n_embd": n_embd,
-                "block_size": block_size,
-                "vocab_size": vocab_size,
-            },
+            **training_settings,
         },
         "steps": [],
         "train": [],
@@ -148,11 +183,11 @@ def train(data_path, max_steps=5000, batch_size=64,
     pbar = tqdm(range(max_steps), desc="Training")
     for step in pbar:
         # ----- validation loss -----
-        if step % 100 == 0:
+        if step % eval_interval == 0:
             model.eval()
             with torch.no_grad():
                 val_losses = []
-                for _ in range(20):
+                for _ in range(eval_batches):
                     x, y = get_val_batch()
                     _, loss = model(x, y)
                     val_losses.append(loss.item())
@@ -162,18 +197,18 @@ def train(data_path, max_steps=5000, batch_size=64,
             loss_log["steps"].append(step)
             loss_log["val"].append(val_loss)
 
-            if step > 0 and val_loss < best_val_loss:
+            if val_loss < best_val_loss:
                 best_val_loss = val_loss
                 best_val_step = step
                 torch.save({
                     "step": step,
                     "val_loss": val_loss,
-                    "seed": seed,
                     "model_state_dict": model.state_dict(),
                     "config": config,
                     "stoi": stoi,
                     "itos": itos,
-                }, "checkpoint_best.pt")
+                    "training": training_settings,
+                }, run_dir / "checkpoint_best.pt")
                 tqdm.write(f"Saved best checkpoint (val loss: {val_loss:.4f})")
 
             model.train()
@@ -197,10 +232,20 @@ def train(data_path, max_steps=5000, batch_size=64,
         loss_log.setdefault("train", []).append(loss.item())
 
         # ----- generate sample -----
-        if step > 0 and step % 100 == 0:
+        if step > 0 and step % eval_interval == 0:
             model.eval()
-            sample = generate(model, "To be or not to be", stoi, itos, max_new_tokens=100, temperature=0.8)
+            sample = generate(
+                model,
+                training_settings["sample"]["prompt"],
+                stoi,
+                itos,
+                max_new_tokens=training_settings["sample"]["max_new_tokens"],
+                temperature=training_settings["sample"]["temperature"],
+                top_k=training_settings["sample"]["top_k"],
+            )
             tqdm.write(f"\n--- Step {step} sample ---\n{sample}\n---\n")
+            with (run_dir / "samples.txt").open("a", encoding="utf-8") as sample_file:
+                sample_file.write(f"--- Step {step} ---\n{sample}\n\n")
             model.train()
 
         # ----- save checkpoint -----
@@ -211,7 +256,8 @@ def train(data_path, max_steps=5000, batch_size=64,
                 "config": config,
                 "stoi": stoi,
                 "itos": itos,
-            }, f"checkpoint_{step}.pt")
+                "training": training_settings,
+            }, run_dir / f"checkpoint_{step}.pt")
 
     # --- save final checkpoint and loss log ---
     torch.save({
@@ -220,7 +266,8 @@ def train(data_path, max_steps=5000, batch_size=64,
         "config": config,
         "stoi": stoi,
         "itos": itos,
-    }, "checkpoint_final.pt")
+        "training": training_settings,
+    }, run_dir / "checkpoint_final.pt")
 
     loss_log["summary"] = {
         "completed_steps": max_steps,
@@ -229,15 +276,67 @@ def train(data_path, max_steps=5000, batch_size=64,
         "final_train_loss": loss_log["train"][-1] if loss_log["train"] else None,
     }
 
-    with open("loss_log.json", "w") as f:
+    with (run_dir / "loss_log.json").open("w", encoding="utf-8") as f:
         json.dump(loss_log, f, indent=2)
 
     return model, stoi, itos
 
 
+def main():
+    project_root = Path(__file__).resolve().parents[1]
+    parser = argparse.ArgumentParser(description="Train a small character-level GPT.")
+    parser.add_argument(
+        "--data-path",
+        type=Path,
+        default=project_root / "data" / "shakespeare.txt",
+        help="Training text file (default: the included Shakespeare dataset).",
+    )
+    parser.add_argument("--max-steps", type=int, default=5000)
+    parser.add_argument("--batch-size", type=int, default=64)
+    parser.add_argument("--n-layer", type=int, default=6)
+    parser.add_argument("--n-head", type=int, default=6)
+    parser.add_argument("--n-embd", type=int, default=384)
+    parser.add_argument("--block-size", type=int, default=256)
+    parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--max-lr", type=float, default=1e-3)
+    parser.add_argument("--min-lr", type=float, default=1e-4)
+    parser.add_argument("--warmup-steps", type=int, default=100)
+    parser.add_argument("--eval-interval", type=int, default=100)
+    parser.add_argument("--eval-batches", type=int, default=20)
+    parser.add_argument(
+        "--output-dir",
+        type=Path,
+        help="Dedicated, empty directory for this run's checkpoints, log, and samples.",
+    )
+    args = parser.parse_args()
+
+    if args.output_dir is None:
+        run_name = datetime.now().strftime("run-%Y%m%d-%H%M%S-%f")
+        args.output_dir = Path("runs") / run_name
+    try:
+        train(
+            args.data_path,
+            max_steps=args.max_steps,
+            batch_size=args.batch_size,
+            n_layer=args.n_layer,
+            n_head=args.n_head,
+            n_embd=args.n_embd,
+            block_size=args.block_size,
+            seed=args.seed,
+            max_lr=args.max_lr,
+            min_lr=args.min_lr,
+            warmup_steps=args.warmup_steps,
+            eval_interval=args.eval_interval,
+            eval_batches=args.eval_batches,
+            output_dir=args.output_dir,
+        )
+    except (OSError, ValueError) as error:
+        parser.error(str(error))
+    print(f"Run artifacts saved to {args.output_dir}")
+
+
 if __name__ == "__main__":
-    data_path = Path(__file__).resolve().parents[1] / "data" / "shakespeare.txt"
-    train(data_path)
+    main()
 
 
 # if __name__ == "__main__":

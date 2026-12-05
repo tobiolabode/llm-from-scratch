@@ -93,7 +93,27 @@ Train with `block_size=128` vs `block_size=512`. Longer context lets the model c
 
 ### Learning Rate
 
-Try `3e-4` (conservative), `1e-3` (default), `3e-3` (aggressive). The right LR depends on your model size and data.
+Try `3e-4` (conservative), `1e-3` (default), and `3e-3` (aggressive). The right
+learning rate depends on your model size and data.
+
+### Our Project Workflow: Configuring and Saving Runs
+
+The trainer accepts settings from the command line. Each run gets its own output
+directory, and the loss log and checkpoints record the settings used. The output
+directory must be empty so an experiment cannot silently overwrite a previous
+run. For example, to try a shorter run with a different peak learning rate:
+
+```bash
+uv run python scratchpad/train.py --max-steps 1000 --max-lr 8e-4 --output-dir runs/my-experiment
+```
+
+All other settings keep their defaults unless you pass additional options. Each
+directory contains `loss_log.json`, checkpoints, and `samples.txt`. Plot a run
+with `uv run python plot_losses.py runs/my-experiment/loss_log.json`. The trainer
+also accepts `--data-path`, `--seed`, `--min-lr`, `--warmup-steps`,
+`--eval-interval`, and `--eval-batches`; run it with `--help` to see all options.
+For a fair comparison, change one setting at a time and use a different output
+directory for every run.
 
 ## Plotting Training Loss
 

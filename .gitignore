@@ -17,6 +17,7 @@ wheels/
 *.bin
 *.safetensors
 loss_log.json
+runs/
 *.png
 *.wav
 

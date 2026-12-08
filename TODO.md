@@ -31,7 +31,7 @@ Checkpoint and log filenames are reused by later runs, so copy or rename them if
 ## Experiments
 
 - [ ] Compare learned absolute position embeddings with fixed sinusoidal encodings using the same model and training setup.
-- [ ] Compare several learning rates while keeping the dataset and model configuration fixed; record validation loss and sample outputs for each run.
+- [x] Compare several learning rates while keeping the dataset and model configuration fixed; record validation loss and sample outputs for each run.
 - [x] Plot training and validation loss from `loss_log.json` and use the curves to identify overfitting.
 - [ ] Compare model sizes and training-data amounts; change one variable at a time and note when validation loss stops improving.
 - [ ] Compare generation settings (prompt, temperature, and top-k) using the same checkpoint; save the exact settings with each sample.

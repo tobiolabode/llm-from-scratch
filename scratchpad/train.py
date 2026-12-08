@@ -57,7 +57,7 @@ def load_data(filepath, block_size, batch_size, device):
         y = torch.stack([split_tokens[i+1:i+block_size+1] for i in ix]).to(device)
         return x, y
 
-    n = int(0.9 * len(tokens))
+    n = int(0.9 * len(tokens)) # training split 90%, validation split 10%
     get_train = lambda: get_batch(tokens[:n])
     get_val = lambda: get_batch(tokens[n:])
     return get_train, get_val, vocab_size, stoi, itos

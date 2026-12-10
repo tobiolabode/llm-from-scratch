@@ -250,6 +250,7 @@ def train(data_path, max_steps=5000, batch_size=64,
             best_val_step = best_checkpoint["step"]
 
 
+    checkpoint_interval = eval_interval if resume_checkpoint is not None else 1000
     pbar = tqdm(range(start_step, max_steps), desc="Training")
     for step in pbar:
         # ----- validation loss -----
@@ -320,7 +321,7 @@ def train(data_path, max_steps=5000, batch_size=64,
             model.train()
 
         # ----- save checkpoint -----
-        if step > 0 and step % 1000 == 0:
+        if step > 0 and step % checkpoint_interval == 0:
             torch.save({
                 "step": step,
                 "model_state_dict": model.state_dict(),

@@ -16,8 +16,16 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
 
-def load_losses(path: Path) -> tuple[list[float], list[float], list[float]]:
-    """Return validation steps, per-step training losses, and validation losses."""
+def load_losses(
+    path: Path,
+) -> tuple[
+    list[float],
+    list[float],
+    list[float],
+    list[float],
+    tuple[float, float] | None,
+]:
+    """Return training/validation steps and losses, plus any unlogged best checkpoint."""
     with path.open(encoding="utf-8") as file:
         log = json.load(file)
 
@@ -36,6 +44,17 @@ def load_losses(path: Path) -> tuple[list[float], list[float], list[float]]:
     if not steps or not train_losses or len(steps) != len(val_losses):
         raise ValueError("'steps' and 'val' must have matching entries, and all loss lists must be non-empty.")
 
+    run = log.get("run", {})
+    if not isinstance(run, dict):
+        raise ValueError("The 'run' field must be a JSON object when present.")
+    resumed_from_step = run.get("resumed_from_step")
+    if resumed_from_step is not None and (
+        isinstance(resumed_from_step, bool)
+        or not isinstance(resumed_from_step, int)
+        or resumed_from_step < 0
+    ):
+        raise ValueError("'run.resumed_from_step' must be a non-negative integer.")
+
     for name, values in (("steps", steps), ("train", train_losses), ("val", val_losses)):
         if any(
             isinstance(value, bool)
@@ -45,9 +64,32 @@ def load_losses(path: Path) -> tuple[list[float], list[float], list[float]]:
         ):
             raise ValueError(f"Every entry in '{name}' must be a finite number.")
 
-    return [float(step) for step in steps], [float(loss) for loss in train_losses], [
-        float(loss) for loss in val_losses
-    ]
+    summary = log.get("summary", {})
+    best_validation = None
+    if isinstance(summary, dict):
+        best_step = summary.get("best_val_step")
+        best_loss = summary.get("best_val_loss")
+        if best_step is not None and best_loss is not None:
+            if (
+                isinstance(best_step, bool)
+                or not isinstance(best_step, (int, float))
+                or not math.isfinite(best_step)
+                or isinstance(best_loss, bool)
+                or not isinstance(best_loss, (int, float))
+                or not math.isfinite(best_loss)
+            ):
+                raise ValueError("Best validation step and loss must be finite numbers.")
+            best_validation = (float(best_step), float(best_loss))
+
+    training_start_step = resumed_from_step + 1 if resumed_from_step is not None else 0
+    train_steps = [float(training_start_step + index) for index in range(len(train_losses))]
+    return (
+        [float(step) for step in steps],
+        train_steps,
+        [float(loss) for loss in train_losses],
+        [float(loss) for loss in val_losses],
+        best_validation,
+    )
 
 
 def plot_losses(log_paths: list[Path], output_path: Path, smooth_window: int) -> None:
@@ -57,13 +99,19 @@ def plot_losses(log_paths: list[Path], output_path: Path, smooth_window: int) ->
     logs = [(path, *load_losses(path)) for path in log_paths]
 
     if len(logs) == 1:
-        log_path, val_steps, train_losses, val_losses = logs[0]
-        train_steps = np.arange(len(train_losses))
+        (
+            log_path,
+            val_steps,
+            train_steps,
+            train_losses,
+            val_losses,
+            best_validation,
+        ) = logs[0]
         window = min(smooth_window, len(train_losses))
         moving_average = np.convolve(
             train_losses, np.ones(window) / window, mode="valid"
         )
-        average_steps = np.arange(window - 1, len(train_losses))
+        average_steps = train_steps[window - 1 :]
 
         figure, axis = plt.subplots(figsize=(10, 6))
         axis.plot(
@@ -87,6 +135,14 @@ def plot_losses(log_paths: list[Path], output_path: Path, smooth_window: int) ->
             linewidth=1.5,
             label="Validation loss",
         )
+        if best_validation is not None and best_validation[0] not in val_steps:
+            axis.scatter(
+                *best_validation,
+                marker="*",
+                s=140,
+                zorder=5,
+                label="Best validation checkpoint",
+            )
         axis.set(
             title=f"Training and validation loss: {log_path.name}",
             xlabel="Step",
@@ -98,21 +154,38 @@ def plot_losses(log_paths: list[Path], output_path: Path, smooth_window: int) ->
         figure, (train_axis, val_axis) = plt.subplots(
             2, 1, figsize=(11, 8), sharex=True
         )
-        for log_path, val_steps, train_losses, val_losses in logs:
+        for (
+            log_path,
+            val_steps,
+            train_steps,
+            train_losses,
+            val_losses,
+            best_validation,
+        ) in logs:
             label = (
                 log_path.parent.name
                 if log_path.name == "loss_log.json"
                 else log_path.stem
             )
+            if train_steps and train_steps[0] > 0:
+                label = f"{label} (resumed from {int(train_steps[0] - 1)})"
             window = min(smooth_window, len(train_losses))
             moving_average = np.convolve(
                 train_losses, np.ones(window) / window, mode="valid"
             )
-            average_steps = np.arange(window - 1, len(train_losses))
+            average_steps = train_steps[window - 1 :]
             train_axis.plot(average_steps, moving_average, label=label)
             val_axis.plot(
                 val_steps, val_losses, marker="o", markersize=3, label=label
             )
+            if best_validation is not None and best_validation[0] not in val_steps:
+                val_axis.scatter(
+                    *best_validation,
+                    marker="*",
+                    s=140,
+                    zorder=5,
+                    label=f"{label} best checkpoint",
+                )
 
         train_axis.set(
             title=f"Training loss ({smooth_window}-step moving average)",

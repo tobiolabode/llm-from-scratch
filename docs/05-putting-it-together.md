@@ -101,10 +101,12 @@ learning rate depends on your model size and data.
 The trainer accepts settings from the command line. Each run gets its own output
 directory, and the loss log and checkpoints record the settings used. The output
 directory must be empty so an experiment cannot silently overwrite a previous
-run. For example, to try a shorter run with a different peak learning rate:
+run. Use `--train-fraction` to set the proportion of tokens used for training
+(the remainder is validation). For example, to try a shorter run with a
+different peak learning rate and a 60/40 split:
 
 ```bash
-uv run python scratchpad/train.py --max-steps 1000 --max-lr 8e-4 --output-dir runs/my-experiment
+uv run python scratchpad/train.py --max-steps 1000 --max-lr 8e-4 --train-fraction 0.6 --output-dir runs/my-experiment
 ```
 
 All other settings keep their defaults unless you pass additional options. Each
@@ -114,6 +116,16 @@ also accepts `--data-path`, `--seed`, `--min-lr`, `--warmup-steps`,
 `--eval-interval`, and `--eval-batches`; run it with `--help` to see all options.
 For a fair comparison, change one setting at a time and use a different output
 directory for every run.
+
+Resume a partial run from one of its checkpoints with `--resume-from`; the run
+continues in that checkpoint's directory using the saved settings:
+
+```bash
+uv run python scratchpad/train.py --resume-from runs/my-experiment/checkpoint_1000.pt
+```
+
+New checkpoints include AdamW state. Resuming from older checkpoints without
+that state reloads the model weights but initializes a fresh optimizer.
 
 ## Plotting Training Loss
 
@@ -142,6 +154,18 @@ The training curve is noisy because each point comes from a different batch; the
 plot also shows a moving average to make its overall direction easier to compare
 with the validation curve. Validation is measured less frequently, so it appears
 at its own recorded step numbers.
+
+To compare data splits, pass each run's loss log. Resumed runs use their saved
+global step numbers, and a best-validation checkpoint absent from the resumed log
+is shown as a separate marker:
+
+```bash
+uv run python plot_losses.py \
+  runs/data-split-30/loss_log.json \
+  runs/data-split-60/loss_log.json \
+  runs/data-split-90/loss_log.json \
+  --output runs/data-split-comparison.png
+```
 
 ## Now: The Competition
 

@@ -34,7 +34,7 @@ Checkpoint and log filenames are reused by later runs, so copy or rename them if
 - [x] Compare several learning rates while keeping the dataset and model configuration fixed; record validation loss and sample outputs for each run.
 - [x] Plot training and validation loss from `loss_log.json` and use the curves to identify overfitting.
 - [x] Compare model sizes while keeping data amount fixed; note when validation loss stops improving.
-- [ ] Compare training-data amounts while keeping model size fixed; note when validation loss stops improving.
+- [x] Compare training-data amounts while keeping model size fixed; note when validation loss stops improving.
 - [ ] Compare generation settings (prompt, temperature, and top-k) using the same checkpoint; save the exact settings with each sample.
 
 #### Model-size comparison (2026-12-08)
@@ -49,6 +49,18 @@ All runs used the same Shakespeare 90%/10% split, seed 42, 5,000 steps, 256-toke
 | Larger | 8 / 8 / 512 | ~25M | 2.2504 (4800) | 2.2173 |
 
 Small had the lowest validation loss; Medium was close but slightly worse. The Larger run did not show a clear overfitting gap: both training and validation losses remained high, and validation loss was still trending down late in training. It may need more optimization steps, so this run alone does not show that the larger model generalizes worse.
+
+#### Training-data amount comparison (2026-12-10)
+
+All runs used Shakespeare, seed 42, the default 6-layer / 6-head / 384-embedding model, 256-token context, batch size 64, 5,000 steps, and the same learning-rate schedule. The training fraction is a prefix of the file; validation uses the remaining suffix.
+
+| Train / validation | Best validation loss (step) | Validation loss at step 4900 | Final training loss |
+|---|---:|---:|---:|
+| 30% / 70% | 1.8471 (800) | 5.3795 | 0.0667 |
+| 60% / 40% | 1.7612 (1200) | 4.9981 | 0.0938 |
+| 90% / 10% | 1.5577 (1700) | 3.5916 | 0.2085 |
+
+More training data gave a lower best validation loss, but all three runs showed a large train/validation gap late in training. The 30% run was resumed from its latest saved checkpoint (`checkpoint_4000.pt`) after an interruption; that older checkpoint did not contain AdamW state, so optimizer moments restarted. Its best validation checkpoint from the original run was preserved, while the loss log contains the resumed segment only. Since each split uses a different validation suffix, these results are indicative rather than a perfectly controlled comparison on identical validation text.
 
 ## Data and tokenization
 

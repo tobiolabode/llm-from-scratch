@@ -85,8 +85,39 @@ All runs used Shakespeare, seed 42, the default 6-layer / 6-head / 384-embedding
 
 More training data gave a lower best validation loss, but all three runs showed a large train/validation gap late in training. The 30% run was resumed from its latest saved checkpoint (`checkpoint_4000.pt`) after an interruption; that older checkpoint did not contain AdamW state, so optimizer moments restarted. Its best validation checkpoint from the original run was preserved, while the loss log contains the resumed segment only. Since each split uses a different validation suffix, these results are indicative rather than a perfectly controlled comparison on identical validation text.
 
+#### Character vs GPT-2 BPE (2026-12-10)
+
+Compared the 5,000-step character baseline (`runs/data-split-90/`) with a run
+using GPT-2 BPE from `tiktoken` (`runs/bpe-gpt2-default/`). Both used
+Shakespeare, a 90%/10% split at the same text boundary, seed 42, batch size 64,
+6 layers / 6 heads / 384 embedding size, 256-token context, and the same
+optimizer and learning-rate schedule. The BPE run used micro-batches of 4 with
+gradient accumulation to preserve the effective batch size on the 4 GB GPU.
+
+Losses below are approximate nats per source character: BPE's mean nats/token
+was multiplied by its validation tokens-per-character ratio (0.3233). This
+normalizes token granularity, though validation losses are still estimates
+from sampled batches.
+
+| Tokenizer | Best validation (step) | Validation at step 4900 | Final training loss |
+|---|---:|---:|---:|
+| Character | 1.5577 (1700) | 3.5916 | 0.2085 |
+| GPT-2 BPE | 1.6684 (1700) | 2.3100 | 0.2820 |
+
+Character-level had the better best validation score by about 7%. BPE's
+validation score was lower at step 4900, suggesting it overfit less severely
+late in this run; neither tokenizer won every comparison. The raw BPE losses
+were 5.1609 nats/token at its best step and 7.1454 at step 4900, so they should
+not be compared directly to character losses without normalizing token counts.
+The BPE model had 30.0M parameters versus 10.8M for the character model because
+its vocabulary is 50,257 tokens. It also encoded the 90% training text as
+301,966 tokens rather than 1,003,854 characters, so each fixed-size batch
+covered about 3.3 times as much source text. This is a same-default-settings
+comparison, not a compute- or character-exposure-matched one. Results compare
+this dataset and setup only.
+
 ## Data and tokenization
 
 - [x] Add a tiktoken BPE wrapper and a small fixed-merge tokenizer to demonstrate BPE mechanics.
 - [ ] Build a small, curated poetry dataset and preserve a held-out validation split.
-- [ ] Compare the current character-level tokenizer with BPE on the same dataset and evaluation setup.
+- [x] Compare the current character-level tokenizer with BPE on the same dataset and evaluation setup.

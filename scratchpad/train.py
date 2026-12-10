@@ -1,12 +1,12 @@
-"""Train a small character-level GPT model.
+"""Train a small GPT model with character or GPT-2 BPE tokenization.
 
 Glossary
 --------
 Token
-    The smallest unit the model reads. This project uses one character per token.
+    The smallest unit the model reads. This trainer supports characters or GPT-2
+    byte-pair tokens.
 stoi / itos
-    "String to integer" maps each character to its token ID; "integer to string"
-    maps token IDs back to characters. They are inverse lookup dictionaries.
+    In character mode, inverse lookup dictionaries map characters to token IDs.
 vocab_size
     Number of distinct characters (and therefore possible token IDs).
 block_size
@@ -24,33 +24,58 @@ Embedding
     to each token embedding so it can also use the token's position in the sequence.
 x / y
     A training example and its targets: y is x shifted one token to the left, so
-    the model learns to predict the next character at every position.
+    the model learns to predict the next token at every position.
 """
 
 from pathlib import Path
 import argparse
 from datetime import datetime
+import sys
 
 import torch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from bpe_tokenizer import TiktokenBPETokenizer
+
 from model import GPT, GPTConfig
 from generate import generate
 
-def load_data(filepath, block_size, batch_size, device, train_fraction=0.9):
+def load_data(
+    filepath, block_size, batch_size, device, train_fraction=0.9,
+    tokenizer_name="character",
+):
     if not 0 < train_fraction < 1:
         raise ValueError("train_fraction must be between 0 and 1.")
 
     with open(filepath, 'r', encoding='utf-8') as f:
         text = f.read()
 
-    # Build a character-level vocabulary and the two directions of its lookup.
-    chars = sorted(set(text))
-    vocab_size = len(chars)
-    stoi = {c: i for i, c in enumerate(chars)}
-    itos = {i: c for c, i in stoi.items()}
+    split_index = int(train_fraction * len(text))
+    train_text, val_text = text[:split_index], text[split_index:]
 
-    # Turn each character into its integer token ID for model input.
-    tokens = torch.tensor([stoi[c] for c in text], dtype=torch.long, device=device)
-    print(f"Loaded {len(tokens)} tokens from {filepath}. Vocab size: {vocab_size}")
+    if tokenizer_name == "gpt2":
+        tokenizer = TiktokenBPETokenizer()
+        train_ids = tokenizer.encode(train_text)
+        val_ids = tokenizer.encode(val_text)
+        vocab_size = tokenizer.vocab_size
+        stoi = itos = None
+    elif tokenizer_name == "character":
+        tokenizer = None
+        chars = sorted(set(text))
+        vocab_size = len(chars)
+        stoi = {c: i for i, c in enumerate(chars)}
+        itos = {i: c for c, i in stoi.items()}
+        train_ids = [stoi[c] for c in train_text]
+        val_ids = [stoi[c] for c in val_text]
+    else:
+        raise ValueError(f"Unknown tokenizer: {tokenizer_name}")
+
+    train_tokens = torch.tensor(train_ids, dtype=torch.long, device=device)
+    val_tokens = torch.tensor(val_ids, dtype=torch.long, device=device)
+    print(
+        f"Loaded {len(train_tokens) + len(val_tokens)} tokens from {filepath}. "
+        f"Vocab size: {vocab_size}"
+    )
 
     def get_batch(split_tokens):
         # Pick batch_size starting positions; each position selects one sequence.
@@ -60,18 +85,23 @@ def load_data(filepath, block_size, batch_size, device, train_fraction=0.9):
         y = torch.stack([split_tokens[i+1:i+block_size+1] for i in ix]).to(device)
         return x, y
 
-    n = int(train_fraction * len(tokens))
     min_split_size = block_size + 2
-    if n < min_split_size or len(tokens) - n < min_split_size:
+    if len(train_tokens) < min_split_size or len(val_tokens) < min_split_size:
         raise ValueError(
             f"Both data splits must contain at least {min_split_size} tokens "
-            f"for block_size={block_size}; got {n} training and "
-            f"{len(tokens) - n} validation tokens."
+            f"for block_size={block_size}; got {len(train_tokens)} training and "
+            f"{len(val_tokens)} validation tokens."
         )
 
-    get_train = lambda: get_batch(tokens[:n])
-    get_val = lambda: get_batch(tokens[n:])
-    return get_train, get_val, vocab_size, stoi, itos
+    get_train = lambda: get_batch(train_tokens)
+    get_val = lambda: get_batch(val_tokens)
+    token_stats = {
+        "train_characters": len(train_text),
+        "train_tokens": len(train_tokens),
+        "val_characters": len(val_text),
+        "val_tokens": len(val_tokens),
+    }
+    return get_train, get_val, vocab_size, stoi, itos, tokenizer, token_stats
 
 
 #### ### DEVICE SELECTION #####
@@ -97,6 +127,19 @@ def get_lr(step, warmup_steps, max_steps, max_lr, min_lr):
     return min_lr + 0.5 * (max_lr - min_lr) * (1 + math.cos(math.pi * progress))
 
 
+def batch_loss(model, x, y, micro_batch_size, backward=False):
+    total_loss = 0.0
+    batch_size = len(x)
+    for start in range(0, batch_size, micro_batch_size):
+        end = min(start + micro_batch_size, batch_size)
+        _, loss = model(x[start:end], y[start:end])
+        weight = (end - start) / batch_size
+        if backward:
+            (loss * weight).backward()
+        total_loss += loss.item() * weight
+    return total_loss
+
+
 # ### Optimizer with weight decay
 # optimizer = torch.optim.AdamW(model.parameters(), lr=1e-3, weight_decay=0.01)
 
@@ -109,9 +152,10 @@ def train(data_path, max_steps=5000, batch_size=64,
           n_layer=6, n_head=6, n_embd=384, block_size=256, seed=42,
           max_lr=1e-3, min_lr=1e-4, warmup_steps=100,
           eval_interval=100, eval_batches=20, output_dir=None,
-          train_fraction=0.9, resume_from=None):
+          train_fraction=0.9, resume_from=None, tokenizer_name="character"):
     resume_checkpoint = None
     resume_path = None
+    saved_micro_batch_size = None
     if resume_from is not None:
         resume_path = Path(resume_from).expanduser().resolve()
         if not resume_path.is_file():
@@ -134,6 +178,8 @@ def train(data_path, max_steps=5000, batch_size=64,
         warmup_steps = saved_training["learning_rate"]["warmup_steps"]
         eval_interval = saved_training["evaluation"]["interval"]
         eval_batches = saved_training["evaluation"]["batches"]
+        tokenizer_name = saved_training.get("tokenizer", "character")
+        saved_micro_batch_size = saved_training.get("micro_batch_size")
 
     if max_steps < 1:
         raise ValueError("max_steps must be at least 1.")
@@ -165,10 +211,21 @@ def train(data_path, max_steps=5000, batch_size=64,
     device = get_device()
     print(f"Using device: {device}")
 
-    get_train_batch, get_val_batch, vocab_size, stoi, itos = load_data(
-        data_path, block_size, batch_size, device, train_fraction=train_fraction
+    (
+        get_train_batch, get_val_batch, vocab_size, stoi, itos, tokenizer,
+        token_stats,
+    ) = load_data(
+        data_path, block_size, batch_size, device,
+        train_fraction=train_fraction, tokenizer_name=tokenizer_name,
     )
 
+    micro_batch_size = saved_micro_batch_size or (
+        min(batch_size, 4) if tokenizer_name == "gpt2" else batch_size
+    )
+    print(
+        f"Tokenizer: {tokenizer_name}; effective batch size: {batch_size}; "
+        f"micro-batch size: {micro_batch_size}"
+    )
 
     config = GPTConfig(
         vocab_size=vocab_size,
@@ -198,8 +255,10 @@ def train(data_path, max_steps=5000, batch_size=64,
     training_settings = {
         "max_steps": max_steps,
         "batch_size": batch_size,
+        "micro_batch_size": micro_batch_size,
         "seed": seed,
         "train_fraction": train_fraction,
+        "tokenizer": tokenizer_name,
         "learning_rate": {
             "max_lr": max_lr,
             "min_lr": min_lr,
@@ -228,6 +287,15 @@ def train(data_path, max_steps=5000, batch_size=64,
     loss_log = {
         "run": {
             "dataset_path": str(data_path),
+            "tokenizer_statistics": {
+                **token_stats,
+                "train_tokens_per_character": (
+                    token_stats["train_tokens"] / token_stats["train_characters"]
+                ),
+                "val_tokens_per_character": (
+                    token_stats["val_tokens"] / token_stats["val_characters"]
+                ),
+            },
             **training_settings,
             **(
                 {"resumed_from_step": resume_checkpoint["step"]}
@@ -260,8 +328,9 @@ def train(data_path, max_steps=5000, batch_size=64,
                 val_losses = []
                 for _ in range(eval_batches):
                     x, y = get_val_batch()
-                    _, loss = model(x, y)
-                    val_losses.append(loss.item())
+                    val_losses.append(
+                        batch_loss(model, x, y, micro_batch_size)
+                    )
             val_loss = sum(val_losses) / len(val_losses)
             tqdm.write(f"Step {step:5d}: Validation loss: {val_loss:.4f}")
 
@@ -278,6 +347,10 @@ def train(data_path, max_steps=5000, batch_size=64,
                     "config": config,
                     "stoi": stoi,
                     "itos": itos,
+                    "tokenizer": (
+                        {"type": "tiktoken", "encoding_name": "gpt2"}
+                        if tokenizer is not None else {"type": "character"}
+                    ),
                     "training": training_settings,
                     "optimizer_state_dict": optimizer.state_dict(),
                 }, run_dir / "checkpoint_best.pt")
@@ -292,16 +365,17 @@ def train(data_path, max_steps=5000, batch_size=64,
 
         # ----- training step -----
         x, y = get_train_batch()
-        _, loss = model(x, y)
         optimizer.zero_grad()
-        loss.backward()
+        loss = batch_loss(
+            model, x, y, micro_batch_size, backward=True
+        )
         torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=1.0)
         optimizer.step()
 
-        pbar.set_postfix(loss=f"{loss.item():.4f}", lr=f"{lr:.2e}")
+        pbar.set_postfix(loss=f"{loss:.4f}", lr=f"{lr:.2e}")
 
         # ----- log training loss -----
-        loss_log.setdefault("train", []).append(loss.item())
+        loss_log.setdefault("train", []).append(loss)
 
         # ----- generate sample -----
         if step > 0 and step % eval_interval == 0:
@@ -314,6 +388,7 @@ def train(data_path, max_steps=5000, batch_size=64,
                 max_new_tokens=training_settings["sample"]["max_new_tokens"],
                 temperature=training_settings["sample"]["temperature"],
                 top_k=training_settings["sample"]["top_k"],
+                tokenizer=tokenizer,
             )
             tqdm.write(f"\n--- Step {step} sample ---\n{sample}\n---\n")
             with (run_dir / "samples.txt").open("a", encoding="utf-8") as sample_file:
@@ -328,6 +403,10 @@ def train(data_path, max_steps=5000, batch_size=64,
                 "config": config,
                 "stoi": stoi,
                 "itos": itos,
+                "tokenizer": (
+                    {"type": "tiktoken", "encoding_name": "gpt2"}
+                    if tokenizer is not None else {"type": "character"}
+                ),
                 "training": training_settings,
                 "optimizer_state_dict": optimizer.state_dict(),
             }, run_dir / f"checkpoint_{step}.pt")
@@ -339,6 +418,10 @@ def train(data_path, max_steps=5000, batch_size=64,
         "config": config,
         "stoi": stoi,
         "itos": itos,
+        "tokenizer": (
+            {"type": "tiktoken", "encoding_name": "gpt2"}
+            if tokenizer is not None else {"type": "character"}
+        ),
         "training": training_settings,
         "optimizer_state_dict": optimizer.state_dict(),
     }, run_dir / "checkpoint_final.pt")
@@ -348,6 +431,15 @@ def train(data_path, max_steps=5000, batch_size=64,
         "best_val_loss": best_val_loss if best_val_step is not None else None,
         "best_val_step": best_val_step,
         "final_train_loss": loss_log["train"][-1] if loss_log["train"] else None,
+        "best_val_loss_per_character": (
+            best_val_loss * token_stats["val_tokens"] / token_stats["val_characters"]
+            if best_val_step is not None else None
+        ),
+        "final_train_loss_per_character": (
+            loss_log["train"][-1]
+            * token_stats["train_tokens"] / token_stats["train_characters"]
+            if loss_log["train"] else None
+        ),
     }
 
     with (run_dir / "loss_log.json").open("w", encoding="utf-8") as f:
@@ -358,7 +450,9 @@ def train(data_path, max_steps=5000, batch_size=64,
 
 def main():
     project_root = Path(__file__).resolve().parents[1]
-    parser = argparse.ArgumentParser(description="Train a small character-level GPT.")
+    parser = argparse.ArgumentParser(
+        description="Train a small GPT with character or GPT-2 BPE tokens."
+    )
     parser.add_argument(
         "--data-path",
         type=Path,
@@ -372,6 +466,12 @@ def main():
     parser.add_argument("--n-embd", type=int, default=384)
     parser.add_argument("--block-size", type=int, default=256)
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument(
+        "--tokenizer",
+        choices=("character", "gpt2"),
+        default="character",
+        help="Tokenization method (default: character).",
+    )
     parser.add_argument(
         "--train-fraction",
         type=float,
@@ -411,6 +511,7 @@ def main():
             block_size=args.block_size,
             seed=args.seed,
             train_fraction=args.train_fraction,
+            tokenizer_name=args.tokenizer,
             max_lr=args.max_lr,
             min_lr=args.min_lr,
             warmup_steps=args.warmup_steps,

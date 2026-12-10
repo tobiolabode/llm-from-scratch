@@ -135,6 +135,25 @@ From the command line:
 python generate.py checkpoint_final.pt --prompt "To be or not" --seed 42
 ```
 
+To keep a sample together with the exact settings used to produce it, pass
+`--output` with a new JSON file path. The file records the checkpoint path,
+prompt, token limit, temperature, top-k, seed, and generated text:
+
+```bash
+python generate.py checkpoint_final.pt \
+  --prompt "To be or not" \
+  --max_new_tokens 200 \
+  --temperature 0.8 \
+  --top_k 40 \
+  --seed 42 \
+  --output runs/generation/baseline-seed-42.json
+```
+
+This also creates a `.pretty.txt` companion containing the settings and wrapped
+text, which is easier to read in an editor. Terminal output is wrapped to fit
+the current terminal width. Neither saved file is overwritten if it already
+exists. Without `--output`, generation prints wrapped text without saving files.
+
 ## Try Different Settings
 
 ```python

@@ -35,7 +35,30 @@ Checkpoint and log filenames are reused by later runs, so copy or rename them if
 - [x] Plot training and validation loss from `loss_log.json` and use the curves to identify overfitting.
 - [x] Compare model sizes while keeping data amount fixed; note when validation loss stops improving.
 - [x] Compare training-data amounts while keeping model size fixed; note when validation loss stops improving.
-- [ ] Compare generation settings (prompt, temperature, and top-k) using the same checkpoint; save the exact settings with each sample.
+- [x] Compare generation settings (prompt, temperature, and top-k) using the same checkpoint; save the exact settings with each sample.
+
+#### Generation-settings comparison (2026-12-10)
+
+All inference samples use `runs/data-split-90/checkpoint_best.pt`, 200 new
+characters, and seeds 11, 22, and 33. Each sample has a JSON record of its
+settings and output plus a wrapped `.pretty.txt` companion in the corresponding
+directory.
+
+- **Temperature:** Compared 0.5, 0.8, and 1.1 with prompt `To be or not` and
+  top-k 40. The low-temperature samples looked somewhat more focused, while
+  1.1 produced more unusual spellings and phrasing. This is a qualitative
+  impression from three seeds, not a scored evaluation.
+- **Top-k:** Compared 10, 25, and 40 with temperature 0.8 and prompt
+  `To be or not`. Top-k 25 and 40 produced identical outputs for each of the
+  three seeds; top-k 10 differed for all three. This only describes these
+  sampled outputs, not the underlying distributions.
+- **Prompt:** Compared `To be or not`, `Thou art not`, and `Come, gentle` with
+  temperature 0.8 and top-k 40. All prompts are 12 characters. The first two
+  share the ending `not`, so their similar early continuations may partly
+  reflect that shared context. No prompt has been declared a quality winner.
+
+Samples: `runs/generation-temperature/`, `runs/generation-top-k/`, and
+`runs/generation-prompt/`.
 
 #### Model-size comparison (2026-12-08)
 

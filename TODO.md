@@ -33,8 +33,22 @@ Checkpoint and log filenames are reused by later runs, so copy or rename them if
 - [ ] Compare learned absolute position embeddings with fixed sinusoidal encodings using the same model and training setup.
 - [x] Compare several learning rates while keeping the dataset and model configuration fixed; record validation loss and sample outputs for each run.
 - [x] Plot training and validation loss from `loss_log.json` and use the curves to identify overfitting.
-- [ ] Compare model sizes and training-data amounts; change one variable at a time and note when validation loss stops improving.
+- [x] Compare model sizes while keeping data amount fixed; note when validation loss stops improving.
+- [ ] Compare training-data amounts while keeping model size fixed; note when validation loss stops improving.
 - [ ] Compare generation settings (prompt, temperature, and top-k) using the same checkpoint; save the exact settings with each sample.
+
+#### Model-size comparison (2026-12-08)
+
+All runs used the same Shakespeare 90%/10% split, seed 42, 5,000 steps, 256-token context, and learning-rate schedule. Batch size was 16 for every run to fit the largest configuration on the available GPU.
+
+| Config | Layers / heads / embedding | Approx. parameters | Best validation loss (step) | Final training loss |
+|---|---:|---:|---:|---:|
+| Tiny | 2 / 2 / 128 | ~0.5M | 1.9690 (4500) | 1.8519 |
+| Small | 4 / 4 / 256 | ~4M | 1.5524 (4800) | 1.3066 |
+| Medium | 6 / 6 / 384 | ~10M | 1.5786 (4900) | 1.3504 |
+| Larger | 8 / 8 / 512 | ~25M | 2.2504 (4800) | 2.2173 |
+
+Small had the lowest validation loss; Medium was close but slightly worse. The Larger run did not show a clear overfitting gap: both training and validation losses remained high, and validation loss was still trending down late in training. It may need more optimization steps, so this run alone does not show that the larger model generalizes worse.
 
 ## Data and tokenization
 

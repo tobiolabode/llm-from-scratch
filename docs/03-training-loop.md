@@ -19,7 +19,7 @@ Add each piece below to `train.py` as you read through this section.
 ```python
 import torch
 
-def load_data(filepath, block_size, batch_size, device):
+def load_data(filepath, block_size, batch_size, device, train_fraction=0.9):
     with open(filepath, "r") as f:
         text = f.read()
 
@@ -37,7 +37,7 @@ def load_data(filepath, block_size, batch_size, device):
         y = torch.stack([split_tokens[i + 1:i + block_size + 1] for i in ix]).to(device)
         return x, y
 
-    n = int(0.9 * len(tokens))
+    n = int(train_fraction * len(tokens))
     get_train = lambda: get_batch(tokens[:n])
     get_val = lambda: get_batch(tokens[n:])
     return get_train, get_val, vocab_size, stoi, itos
@@ -49,6 +49,9 @@ Each batch:
 - `y`: characters from position `i+1` to `i + block_size + 1` (target — shifted by one)
 
 The function returns `stoi`/`itos` mappings alongside the batch generators — you'll need these for text generation.
+`train_fraction` controls the proportion used for training; the remaining tokens
+are reserved for validation. It defaults to `0.9`, and the CLI exposes it as
+`--train-fraction`.
 
 ### Step 2: Device Setup
 

@@ -35,7 +35,10 @@ import torch
 from model import GPT, GPTConfig
 from generate import generate
 
-def load_data(filepath, block_size, batch_size, device):
+def load_data(filepath, block_size, batch_size, device, train_fraction=0.9):
+    if not 0 < train_fraction < 1:
+        raise ValueError("train_fraction must be between 0 and 1.")
+
     with open(filepath, 'r', encoding='utf-8') as f:
         text = f.read()
 
@@ -57,7 +60,15 @@ def load_data(filepath, block_size, batch_size, device):
         y = torch.stack([split_tokens[i+1:i+block_size+1] for i in ix]).to(device)
         return x, y
 
-    n = int(0.9 * len(tokens)) # training split 90%, validation split 10%
+    n = int(train_fraction * len(tokens))
+    min_split_size = block_size + 2
+    if n < min_split_size or len(tokens) - n < min_split_size:
+        raise ValueError(
+            f"Both data splits must contain at least {min_split_size} tokens "
+            f"for block_size={block_size}; got {n} training and "
+            f"{len(tokens) - n} validation tokens."
+        )
+
     get_train = lambda: get_batch(tokens[:n])
     get_val = lambda: get_batch(tokens[n:])
     return get_train, get_val, vocab_size, stoi, itos
@@ -97,9 +108,12 @@ from tqdm import tqdm
 def train(data_path, max_steps=5000, batch_size=64,
           n_layer=6, n_head=6, n_embd=384, block_size=256, seed=42,
           max_lr=1e-3, min_lr=1e-4, warmup_steps=100,
-          eval_interval=100, eval_batches=20, output_dir=None):
+          eval_interval=100, eval_batches=20, output_dir=None,
+          train_fraction=0.9):
     if max_steps < 1:
         raise ValueError("max_steps must be at least 1.")
+    if not 0 < train_fraction < 1:
+        raise ValueError("train_fraction must be between 0 and 1.")
     if max_lr <= 0 or min_lr <= 0 or min_lr > max_lr:
         raise ValueError("Learning rates must be positive, with min_lr <= max_lr.")
     if warmup_steps < 0:
@@ -120,7 +134,7 @@ def train(data_path, max_steps=5000, batch_size=64,
     print(f"Using device: {device}")
 
     get_train_batch, get_val_batch, vocab_size, stoi, itos = load_data(
-        data_path, block_size, batch_size, device
+        data_path, block_size, batch_size, device, train_fraction=train_fraction
     )
 
 
@@ -142,6 +156,7 @@ def train(data_path, max_steps=5000, batch_size=64,
         "max_steps": max_steps,
         "batch_size": batch_size,
         "seed": seed,
+        "train_fraction": train_fraction,
         "learning_rate": {
             "max_lr": max_lr,
             "min_lr": min_lr,
@@ -298,6 +313,12 @@ def main():
     parser.add_argument("--n-embd", type=int, default=384)
     parser.add_argument("--block-size", type=int, default=256)
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument(
+        "--train-fraction",
+        type=float,
+        default=0.9,
+        help="Fraction of tokens used for training; the remainder is validation (default: 0.9).",
+    )
     parser.add_argument("--max-lr", type=float, default=1e-3)
     parser.add_argument("--min-lr", type=float, default=1e-4)
     parser.add_argument("--warmup-steps", type=int, default=100)
@@ -323,6 +344,7 @@ def main():
             n_embd=args.n_embd,
             block_size=args.block_size,
             seed=args.seed,
+            train_fraction=args.train_fraction,
             max_lr=args.max_lr,
             min_lr=args.min_lr,
             warmup_steps=args.warmup_steps,

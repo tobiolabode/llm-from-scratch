@@ -109,7 +109,32 @@ def train(data_path, max_steps=5000, batch_size=64,
           n_layer=6, n_head=6, n_embd=384, block_size=256, seed=42,
           max_lr=1e-3, min_lr=1e-4, warmup_steps=100,
           eval_interval=100, eval_batches=20, output_dir=None,
-          train_fraction=0.9):
+          train_fraction=0.9, resume_from=None):
+    resume_checkpoint = None
+    resume_path = None
+    if resume_from is not None:
+        resume_path = Path(resume_from).expanduser().resolve()
+        if not resume_path.is_file():
+            raise FileNotFoundError(f"Resume checkpoint not found: {resume_path}")
+        resume_checkpoint = torch.load(
+            resume_path, map_location="cpu", weights_only=False
+        )
+        saved_config = resume_checkpoint["config"]
+        saved_training = resume_checkpoint["training"]
+        n_layer = saved_config.n_layer
+        n_head = saved_config.n_head
+        n_embd = saved_config.n_embd
+        block_size = saved_config.block_size
+        max_steps = saved_training["max_steps"]
+        batch_size = saved_training["batch_size"]
+        seed = saved_training["seed"]
+        train_fraction = saved_training["train_fraction"]
+        max_lr = saved_training["learning_rate"]["max_lr"]
+        min_lr = saved_training["learning_rate"]["min_lr"]
+        warmup_steps = saved_training["learning_rate"]["warmup_steps"]
+        eval_interval = saved_training["evaluation"]["interval"]
+        eval_batches = saved_training["evaluation"]["batches"]
+
     if max_steps < 1:
         raise ValueError("max_steps must be at least 1.")
     if not 0 < train_fraction < 1:
@@ -121,10 +146,17 @@ def train(data_path, max_steps=5000, batch_size=64,
     if eval_interval < 1 or eval_batches < 1:
         raise ValueError("eval_interval and eval_batches must be at least 1.")
 
-    run_dir = Path(output_dir).expanduser().resolve() if output_dir else Path.cwd()
     if output_dir:
+        run_dir = Path(output_dir).expanduser().resolve()
+    elif resume_path is not None:
+        run_dir = resume_path.parent
+    else:
+        run_dir = Path.cwd()
+    if resume_path is not None and run_dir != resume_path.parent:
+        raise ValueError("Resuming requires output_dir to match the checkpoint directory.")
+    if output_dir or resume_path is not None:
         run_dir.mkdir(parents=True, exist_ok=True)
-        if any(run_dir.iterdir()):
+        if resume_path is None and any(run_dir.iterdir()):
             raise FileExistsError(f"Output directory is not empty: {run_dir}")
 
     torch.manual_seed(seed)
@@ -148,9 +180,20 @@ def train(data_path, max_steps=5000, batch_size=64,
     )
 
     model = GPT(config).to(device)
+    if resume_checkpoint is not None:
+        model.load_state_dict(resume_checkpoint["model_state_dict"])
     print(f"Model: {n_layer} layers, {n_head} heads, {n_embd} embedding size, {vocab_size} vocab size")
 
     optimizer = torch.optim.AdamW(model.parameters(), lr=max_lr, weight_decay=0.01)
+    if resume_checkpoint is not None:
+        if "optimizer_state_dict" in resume_checkpoint:
+            optimizer.load_state_dict(resume_checkpoint["optimizer_state_dict"])
+        else:
+            print("Checkpoint has no optimizer state; AdamW state will restart.")
+        start_step = resume_checkpoint["step"] + 1
+        print(f"Resuming from step {resume_checkpoint['step']}.")
+    else:
+        start_step = 0
 
     training_settings = {
         "max_steps": max_steps,
@@ -186,6 +229,10 @@ def train(data_path, max_steps=5000, batch_size=64,
         "run": {
             "dataset_path": str(data_path),
             **training_settings,
+            **(
+                {"resumed_from_step": resume_checkpoint["step"]}
+                if resume_checkpoint is not None else {}
+            ),
         },
         "steps": [],
         "train": [],
@@ -193,9 +240,17 @@ def train(data_path, max_steps=5000, batch_size=64,
     }
     best_val_loss = float('inf')
     best_val_step = None
+    if resume_checkpoint is not None:
+        best_checkpoint_path = run_dir / "checkpoint_best.pt"
+        if best_checkpoint_path.is_file():
+            best_checkpoint = torch.load(
+                best_checkpoint_path, map_location="cpu", weights_only=False
+            )
+            best_val_loss = best_checkpoint["val_loss"]
+            best_val_step = best_checkpoint["step"]
 
 
-    pbar = tqdm(range(max_steps), desc="Training")
+    pbar = tqdm(range(start_step, max_steps), desc="Training")
     for step in pbar:
         # ----- validation loss -----
         if step % eval_interval == 0:
@@ -223,6 +278,7 @@ def train(data_path, max_steps=5000, batch_size=64,
                     "stoi": stoi,
                     "itos": itos,
                     "training": training_settings,
+                    "optimizer_state_dict": optimizer.state_dict(),
                 }, run_dir / "checkpoint_best.pt")
                 tqdm.write(f"Saved best checkpoint (val loss: {val_loss:.4f})")
 
@@ -272,6 +328,7 @@ def train(data_path, max_steps=5000, batch_size=64,
                 "stoi": stoi,
                 "itos": itos,
                 "training": training_settings,
+                "optimizer_state_dict": optimizer.state_dict(),
             }, run_dir / f"checkpoint_{step}.pt")
 
     # --- save final checkpoint and loss log ---
@@ -282,6 +339,7 @@ def train(data_path, max_steps=5000, batch_size=64,
         "stoi": stoi,
         "itos": itos,
         "training": training_settings,
+        "optimizer_state_dict": optimizer.state_dict(),
     }, run_dir / "checkpoint_final.pt")
 
     loss_log["summary"] = {
@@ -329,9 +387,16 @@ def main():
         type=Path,
         help="Dedicated, empty directory for this run's checkpoints, log, and samples.",
     )
+    parser.add_argument(
+        "--resume-from",
+        type=Path,
+        help="Resume a run from a checkpoint, using its saved training and model settings.",
+    )
     args = parser.parse_args()
 
-    if args.output_dir is None:
+    if args.output_dir is None and args.resume_from is not None:
+        args.output_dir = args.resume_from.expanduser().resolve().parent
+    elif args.output_dir is None:
         run_name = datetime.now().strftime("run-%Y%m%d-%H%M%S-%f")
         args.output_dir = Path("runs") / run_name
     try:
@@ -351,6 +416,7 @@ def main():
             eval_interval=args.eval_interval,
             eval_batches=args.eval_batches,
             output_dir=args.output_dir,
+            resume_from=args.resume_from,
         )
     except (OSError, ValueError) as error:
         parser.error(str(error))

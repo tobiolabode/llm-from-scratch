@@ -2,7 +2,7 @@
 
 LLMs don't see text — they see sequences of integers. A tokenizer converts between the two.
 
-No file to create here — the tokenizer is built directly into `train.py` (Part 3). This part explains how it works so you understand what you're writing later.
+The character-level tokenizer used by the training pipeline is built directly into `train.py` (Part 3). This part explains how it works; an optional BPE example is available in [`bpe_tokenizer.py`](../bpe_tokenizer.py).
 
 ## Character-Level Tokenization
 
@@ -30,7 +30,7 @@ decode([20, 43, 50, 50, 53])  # "Hello"
 
 That's it. No libraries, no pretrained models. Shakespeare uses 65 unique characters (letters, digits, punctuation, newlines). Each character becomes one token.
 
-This tokenizer is built directly into our data loading — there's no separate tokenizer file to write.
+This tokenizer is built directly into our data loading, so the existing training pipeline does not need a separate tokenizer file.
 
 ## Why Character-Level?
 
@@ -50,16 +50,36 @@ Character-level doesn't scale to large datasets:
 - **The model has to learn spelling from scratch** — it has no concept of "words"
 - **It wastes capacity on predictable patterns** — `t-h-e` almost always appears together, but the model must predict each character separately
 
-For large datasets (TinyStories, OpenWebText), you'd switch to **Byte-Pair Encoding (BPE)** which groups common character sequences into single tokens. GPT-2 uses a BPE tokenizer with 50,257 tokens. You can use it via `tiktoken`:
+For larger datasets, **Byte-Pair Encoding (BPE)** groups common byte sequences into single tokens. GPT-2 uses a BPE tokenizer with 50,257 tokens. You can use it via `tiktoken`:
 
 ```python
-import tiktoken
-enc = tiktoken.get_encoding("gpt2")
-tokens = enc.encode("Hello, world!")  # [15496, 11, 995, 0]
-text = enc.decode(tokens)             # "Hello, world!"
+from bpe_tokenizer import TiktokenBPETokenizer
+
+tokenizer = TiktokenBPETokenizer()
+tokens = tokenizer.encode("Hello, world!")  # [15496, 11, 995, 0]
+text = tokenizer.decode(tokens)             # "Hello, world!"
 ```
 
-But for this workshop on Shakespeare, character-level is the right choice.
+### Explore BPE merges
+
+[`HardcodedBPETokenizer`](../bpe_tokenizer.py) starts with one token for each
+UTF-8 byte, then repeatedly applies the available adjacent-pair merge with the
+lowest rank. Its short, fixed merge list includes `t` + `h` → `th`,
+`th` + `e` → `the`, and ` ` + `the` → ` the`. This makes each step visible
+without having to train a tokenizer first:
+
+```python
+from bpe_tokenizer import HardcodedBPETokenizer
+
+tokenizer = HardcodedBPETokenizer()
+tokens = tokenizer.encode("the theater")
+print(tokens)
+print(tokenizer.decode(tokens))  # "the theater"
+```
+
+This tiny example is for learning, not a production tokenizer: its merges are
+hand-written, and it does not use GPT-2's pre-tokenization rules. For this
+workshop's Shakespeare training setup, character-level is still the default.
 
 ## How It Connects to the Model
 

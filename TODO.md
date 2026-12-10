@@ -87,5 +87,6 @@ More training data gave a lower best validation loss, but all three runs showed 
 
 ## Data and tokenization
 
+- [x] Add a tiktoken BPE wrapper and a small fixed-merge tokenizer to demonstrate BPE mechanics.
 - [ ] Build a small, curated poetry dataset and preserve a held-out validation split.
 - [ ] Compare the current character-level tokenizer with BPE on the same dataset and evaluation setup.

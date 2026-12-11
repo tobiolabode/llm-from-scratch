@@ -119,5 +119,21 @@ this dataset and setup only.
 ## Data and tokenization
 
 - [x] Add a tiktoken BPE wrapper and a small fixed-merge tokenizer to demonstrate BPE mechanics.
-- [ ] Build a small, curated poetry dataset and preserve a held-out validation split.
+- [x] Build a small, curated poetry dataset and preserve a held-out validation split. [Dataset and training command](data/poetry.md)
 - [x] Compare the current character-level tokenizer with BPE on the same dataset and evaluation setup.
+
+## Transformer mechanics ablations
+
+Keep the dataset, split, seed, training budget, and other model settings fixed.
+Change one thing per run; record training/validation behavior and make a
+prediction before each run.
+
+| Done | Ablation | Change | What to observe |
+|---|---|---|---|
+| [ ] | No learning-rate warmup | Set warmup steps to 0 | Does early optimization become less stable? |
+| [ ] | No positional embeddings | Remove position embeddings | How much does order-sensitive learning change? |
+| [ ] | No MLP block | Remove the feed-forward block | How much can attention-only layers learn? |
+| [ ] | Single-head attention | Use one head, keeping embedding width fixed | How do validation loss and learning speed change? |
+| [ ] | No residual connections | Remove the residual paths | Do gradient flow and training stability worsen? |
+| [ ] | No layer normalization | Remove the layer norms | How does optimization stability change? |
+| [ ] | No causal mask (diagnostic only) | Allow attention to see later tokens | Demonstrate target leakage; this is not a valid GPT training setup. |

@@ -71,6 +71,40 @@ ranking varied by seed. For this setup, use an early RoPE checkpoint.
 Local artifacts under `runs/dickinson-positions-bpe/` include `scores.csv`,
 `curves.png` and each run's checkpoints, logs and `sample-best.txt`.
 
+##### Overfitting check at 4,000 steps
+
+We repeated all nine Dickinson BPE runs from scratch with a 4,000-step cosine
+schedule, keeping the other training settings and seeds fixed. We also scored
+all 4,633 validation targets every 50 updates and at the end. Since the longer
+schedule decays more slowly, the last two columns compare points **within the
+4,000-step runs**. Losses are means across seeds in nats per BPE token.
+Training loss averages the preceding 50 updates.
+
+| Encoding | Steps with lowest validation loss (42, 43, 44) | Mean of minima | Validation at 1,500 → 4,000 | Training at 1,500 → 4,000 |
+|---|---|---:|---:|---:|
+| Learned absolute | 950, 1100, 800 | 5.9617 | 6.1588 → 6.4627 | 4.9526 → 4.5967 |
+| Fixed sinusoidal | 450, 850, 650 | 5.8422 | 6.1621 → 6.5028 | 4.3707 → 3.4751 |
+| RoPE | 250, 300, 300 | 5.5226 | 7.9650 → 8.8534 | 0.2910 → 0.0997 |
+
+All nine runs overfit. From 1,500 to 4,000 steps each run improved on the
+training batches and got worse on the held-out poems. RoPE had the lowest
+early validation loss and the largest later increase. Learned and sinusoidal
+finished close together, with their ordering varying across seeds.
+
+The sampled validation batches still determined which checkpoint was saved.
+Those selected checkpoints averaged 6.0118 for learned, 5.8740 for sinusoidal
+and 5.5382 for RoPE on the full split. The strongest saved model was
+`rope-43/checkpoint_best.pt` at step 300 (5.5178). These scores use the
+validation poems for model selection and do not estimate independent test loss.
+
+[Run and score the experiment](docs/02-positional-encoding.md#reproduce-the-experiment).
+The local directory `runs/dickinson-positions-bpe-4000/` contains
+`scores.csv`, `curves.png`, and paired `sample-best.txt` and `sample-final.txt`
+in each run. The final seed-42 RoPE sample matched three nonempty training
+lines exactly after trimming indentation and trailing spaces. The other
+17 samples contained no such lines. This small prompt check illustrates
+possible memorization. The loss curves are stronger evidence of overfitting.
+
 #### Generation-settings comparison (2026-12-10)
 
 All inference samples use `runs/data-split-90/checkpoint_best.pt`, 200 new

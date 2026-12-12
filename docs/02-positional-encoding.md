@@ -113,23 +113,34 @@ Run these commands from the repository root. Choose a new output directory
 for each experiment. The trainer refuses to overwrite an existing run.
 
 ```bash
-root=runs/dickinson-positions-bpe-repeat
+root=runs/dickinson-positions-bpe-4000-repeat
 for seed in 42 43 44; do
   for mode in learned sinusoidal rope; do
     .venv/bin/python scratchpad/train.py \
       --data-path data/poetry.txt --train-fraction 0.899355659287 --tokenizer gpt2 \
       --n-layer 2 --n-head 2 --n-embd 128 --block-size 256 --batch-size 4 \
-      --max-steps 1500 --eval-interval 50 --eval-batches 5 \
+      --max-steps 4000 --eval-interval 50 --eval-batches 5 --full-validation \
       --seed "$seed" --position-encoding "$mode" --output-dir "$root/$mode-$seed"
   done
 done
 .venv/bin/python experiments/compare_positions.py "$root"
 ```
 
-The trainer selects `checkpoint_best.pt` using five sampled batches every
-50 steps. The comparison script scores the selected, periodic and final
-checkpoints on identical consecutive blocks of the held-out poems, including
-the short last block. Each of the 4,633 next-token targets counts once.
-The CSV contains these scores, while the plot shows the trainer's loss curves.
-The sample in each run's `sample-best.txt` starts with `Hope is` and uses
-100 new BPE tokens, seed 123, temperature 0.8 and top-k 40.
+The original experiment used `--max-steps 1500` and omitted `--full-validation`.
+Changing the step budget stretches the cosine learning-rate schedule. To
+isolate what happens after step 1,500, compare steps 1,500 and 4,000 within
+the longer run. The dashed line on the plot marks step 1,500.
+
+Both experiments select `checkpoint_best.pt` using five sampled batches every
+50 steps. The extra `--full-validation` pass records loss on the same 47 held-out
+poems every 50 steps and once after the last update. It leaves batch sampling
+and checkpoint selection unchanged. Each of the 4,633 next-token targets counts
+once, including those in the short final block.
+
+The comparison script scores the selected, periodic and final checkpoints
+on that same text. In `scores.csv`, `val_best` scores the saved checkpoint
+selected by sampled loss. The lowest observed full-split loss
+(`min_full_loss`) can occur at a different step with no saved checkpoint.
+For a qualitative comparison, `sample-best.txt` and `sample-final.txt` both
+start with `Hope is` and use 100 new BPE tokens, seed 123, temperature 0.8
+and top-k 40.

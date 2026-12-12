@@ -17,29 +17,28 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scratchpad"))
 from generate import generate
 from model import GPT, POSITION_ENCODINGS
+from train import validation_loss
 from bpe_tokenizer import TiktokenBPETokenizer
 
 
-@torch.no_grad()
-def validation_loss(model, ids):
-    """Score each next token once, resetting context every block."""
-    width = model.config.block_size
-    total = 0.0
-    for start in range(0, len(ids) - 1, width):
-        window = ids[start:start + width + 1].unsqueeze(0)
-        _, loss = model(window[:, :-1], window[:, 1:])
-        total += loss.item() * (window.size(1) - 1)
-    return total / (len(ids) - 1)
+def validation_curve(log):
+    if "full_val" in log:
+        steps = [*log["steps"], log["run"]["max_steps"]]
+        losses = [*log["full_val"], log["summary"]["final_full_val_loss"]]
+        return steps, losses
+    return log["steps"], log["val"]
 
 
 def score_run(directory, ids, tokenizer, log):
     run = log["run"]
     mode = run["model"]["position_encoding"]
     row = {"encoding": mode, "seed": run["seed"]}
-    for name in ("best", "1000", "final"):
+    periodic = [str(step) for step in range(1000, run["max_steps"], 1000)]
+    for name in ("best", *periodic, "final"):
         path = directory / f"checkpoint_{name}.pt"
         checkpoint = torch.load(path, map_location="cpu", weights_only=False)
         assert checkpoint["training"]["seed"] == run["seed"]
+        assert checkpoint["training"]["max_steps"] == run["max_steps"]
         assert checkpoint["config"].position_encoding == mode
         assert checkpoint["tokenizer"]["encoding_name"] == "gpt2"
         # Match generate.py, which seeds before constructing the model.
@@ -52,10 +51,24 @@ def score_run(directory, ids, tokenizer, log):
             row["best_step"] = checkpoint["step"]
             row["sampled_best"] = checkpoint["val_loss"]
             row["trainable_params"] = sum(p.numel() for p in model.parameters() if p.requires_grad)
+        if name in ("best", "final"):
             sample = generate(model, "Hope is", None, None, tokenizer=tokenizer,
                               max_new_tokens=100, temperature=0.8, top_k=40)
-            (directory / "sample-best.txt").write_text(sample, encoding="utf-8")
+            (directory / f"sample-{name}.txt").write_text(sample, encoding="utf-8")
     row["last_50_train"] = np.mean(log["train"][-50:])
+    if "full_val" in log:
+        steps, losses = validation_curve(log)
+        full = dict(zip(steps, losses, strict=True))
+        # Cross-check the GPU measurements against the saved models on CPU.
+        np.testing.assert_allclose(
+            [row["val_best"], row["val_final"]],
+            [full[row["best_step"]], full[run["max_steps"]]], atol=1e-4,
+        )
+        row["min_full_step"] = min(full, key=full.get)
+        row["min_full_loss"] = min(losses)
+        if 1500 in full and run["max_steps"] > 1500:
+            row["val_1500"] = full[1500]
+            row["train_1451_1500"] = np.mean(log["train"][1450:1500])
     return row
 
 
@@ -66,12 +79,16 @@ def plot_curves(logs, output):
         runs = logs[mode]
         train = np.array([log["train"] for log in runs])
         train = train.reshape(len(runs), -1, 50).mean(axis=2)
-        val = np.array([log["val"] for log in runs])
+        steps, _ = validation_curve(runs[0])
+        val = np.array([validation_curve(log)[1] for log in runs])
         for ax, x, y in ((axes[0], np.arange(1, train.shape[1] + 1) * 50, train),
-                         (axes[1], runs[0]["steps"][2:], val[:, 2:])):
+                         (axes[1], steps[2:], val[:, 2:])):
             ax.plot(x, y.mean(axis=0), color=color, label=label, linewidth=2)
             ax.fill_between(x, y.min(axis=0), y.max(axis=0), color=color, alpha=0.15)
-    for ax, title in zip(axes, ("Training · 50-step means", "Validation · sampled batches from step 100")):
+    validation = "all held-out tokens" if "full_val" in runs[0] else "sampled batches"
+    for ax, title in zip(axes, ("Training · 50-step means", f"Validation · {validation} from step 100")):
+        if len(runs[0]["train"]) > 1500:
+            ax.axvline(1500, linestyle="--", linewidth=1, color="#777777")
         ax.set(title=title, xlabel="Training step")
         ax.grid(alpha=0.2)
         ax.spines[["top", "right"]].set_visible(False)
@@ -94,14 +111,20 @@ def main():
     assert len(ids) == 4634
     logs = {mode: [] for mode in POSITION_ENCODINGS}
     rows = []
+    baseline = None
     for mode in POSITION_ENCODINGS:
         for seed in (42, 43, 44):
             directory = root / f"{mode}-{seed}"
             log = json.loads((directory / "loss_log.json").read_text())
             run = log["run"]
             assert run["seed"] == seed and run["model"]["position_encoding"] == mode
-            assert run["tokenizer"] == "gpt2" and len(log["train"]) == 1500
+            assert run["tokenizer"] == "gpt2" and len(log["train"]) == run["max_steps"]
             assert int(len(text) * run["train_fraction"]) == 139298
+            settings = {**run, "seed": None, "model": {**run["model"], "position_encoding": None}}
+            if baseline is None:
+                baseline = settings
+            if settings != baseline:
+                raise ValueError(f"Training settings differ in {directory}")
             logs[mode].append(log)
             rows.append(score_run(directory, ids, tokenizer, log))
         scores = [row["val_final"] for row in rows if row["encoding"] == mode]

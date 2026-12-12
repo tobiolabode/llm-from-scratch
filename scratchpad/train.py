@@ -94,7 +94,11 @@ def load_data(
         )
 
     get_train = lambda: get_batch(train_tokens)
-    get_val = lambda: get_batch(val_tokens)
+    def get_val(*, full_split=False):
+        if full_split:
+            return val_tokens
+        return get_batch(val_tokens)
+
     token_stats = {
         "train_characters": len(train_text),
         "train_tokens": len(train_tokens),
@@ -140,6 +144,18 @@ def batch_loss(model, x, y, micro_batch_size, backward=False):
     return total_loss
 
 
+@torch.no_grad()
+def validation_loss(model, ids):
+    """Score every next token once, resetting context at each block boundary."""
+    width = model.config.block_size
+    total = 0.0
+    for start in range(0, len(ids) - 1, width):
+        window = ids[start:start + width + 1].unsqueeze(0)
+        _, loss = model(window[:, :-1], window[:, 1:])
+        total += loss.item() * (window.size(1) - 1)
+    return total / (len(ids) - 1)
+
+
 # ### Optimizer with weight decay
 # optimizer = torch.optim.AdamW(model.parameters(), lr=1e-3, weight_decay=0.01)
 
@@ -153,7 +169,7 @@ def train(data_path, max_steps=5000, batch_size=64,
           max_lr=1e-3, min_lr=1e-4, warmup_steps=100,
           eval_interval=100, eval_batches=20, output_dir=None,
           train_fraction=0.9, resume_from=None, tokenizer_name="character",
-          position_encoding="learned"):
+          position_encoding="learned", full_validation=False):
     resume_checkpoint = None
     resume_path = None
     saved_micro_batch_size = None
@@ -180,6 +196,7 @@ def train(data_path, max_steps=5000, batch_size=64,
         warmup_steps = saved_training["learning_rate"]["warmup_steps"]
         eval_interval = saved_training["evaluation"]["interval"]
         eval_batches = saved_training["evaluation"]["batches"]
+        full_validation = saved_training["evaluation"].get("full_validation", False)
         tokenizer_name = saved_training.get("tokenizer", "character")
         saved_micro_batch_size = saved_training.get("micro_batch_size")
 
@@ -272,6 +289,7 @@ def train(data_path, max_steps=5000, batch_size=64,
         "evaluation": {
             "interval": eval_interval,
             "batches": eval_batches,
+            "full_validation": full_validation,
         },
         "sample": {
             "prompt": "To be or not to be",
@@ -311,6 +329,9 @@ def train(data_path, max_steps=5000, batch_size=64,
         "train": [],
         "val": [],
     }
+    if full_validation:
+        validation_ids = get_val_batch(full_split=True)
+        loss_log["full_val"] = []
     best_val_loss = float('inf')
     best_val_step = None
     if resume_checkpoint is not None:
@@ -341,6 +362,10 @@ def train(data_path, max_steps=5000, batch_size=64,
 
             loss_log["steps"].append(step)
             loss_log["val"].append(val_loss)
+            if full_validation:
+                full_loss = validation_loss(model, validation_ids)
+                loss_log["full_val"].append(full_loss)
+                tqdm.write(f"Step {step:5d}: Full validation loss: {full_loss:.5f}")
 
             if val_loss < best_val_loss:
                 best_val_loss = val_loss
@@ -447,6 +472,11 @@ def train(data_path, max_steps=5000, batch_size=64,
         ),
     }
 
+    if full_validation:
+        model.eval()
+        loss_log["summary"]["final_full_val_loss"] = validation_loss(model, validation_ids)
+        model.train()
+
     with (run_dir / "loss_log.json").open("w", encoding="utf-8") as f:
         json.dump(loss_log, f, indent=2)
 
@@ -493,6 +523,10 @@ def main():
     parser.add_argument("--eval-interval", type=int, default=100)
     parser.add_argument("--eval-batches", type=int, default=20)
     parser.add_argument(
+        "--full-validation", action="store_true",
+        help="Also score the entire validation split at each evaluation and at the end.",
+    )
+    parser.add_argument(
         "--output-dir",
         type=Path,
         help="Dedicated, empty directory for this run's checkpoints, log, and samples.",
@@ -527,6 +561,7 @@ def main():
             warmup_steps=args.warmup_steps,
             eval_interval=args.eval_interval,
             eval_batches=args.eval_batches,
+            full_validation=args.full_validation,
             output_dir=args.output_dir,
             resume_from=args.resume_from,
         )

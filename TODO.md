@@ -10,6 +10,7 @@ Manual snapshot of the defaults in `scratchpad/train.py`. This is documentation 
 | Train / validation split | 90% / 10% |
 | Seed | 42 |
 | Model | 6 layers, 6 heads, 384 embedding size, 256-token context |
+| Position encoding | Learned absolute by default. Use `--position-encoding sinusoidal` or `--position-encoding rope` to switch. |
 | Training | 5,000 steps, batch size 64 |
 | Optimizer | AdamW, weight decay 0.01 |
 | Learning rate | Linear warmup for 100 steps; cosine decay from `1e-3` to `1e-4` |
@@ -30,13 +31,45 @@ Checkpoint and log filenames are reused by later runs, so copy or rename them if
 
 ## Experiments
 
-- [ ] Compare learned absolute position embeddings with fixed sinusoidal encodings using the same model and training setup.
-  - [ ] Add RoPE and compare to learned absolute and sinusoidal
+- [x] Compare learned absolute position embeddings with fixed sinusoidal encodings using the same model and training setup.
+  - [x] Add RoPE and compare all three on [Dickinson poetry](#dickinson-positional-encodings).
 - [x] Compare several learning rates while keeping the dataset and model configuration fixed; record validation loss and sample outputs for each run.
 - [x] Plot training and validation loss from `loss_log.json` and use the curves to identify overfitting.
 - [x] Compare model sizes while keeping data amount fixed; note when validation loss stops improving.
 - [x] Compare training-data amounts while keeping model size fixed; note when validation loss stops improving.
 - [x] Compare generation settings (prompt, temperature, and top-k) using the same checkpoint; save the exact settings with each sample.
+
+#### Dickinson positional encodings
+
+On 2026-12-12, all nine runs used [Dickinson](data/poetry.md) with GPT-2
+BPE (41,205 training tokens, 4,634 validation tokens), 2 layers, 2 heads,
+width 128, 256-token context, batch size 4 and 1,500 updates. AdamW warmed
+up for 100 steps to `1e-3`, then decayed to `1e-4` on a cosine schedule.
+For each seed, shared weights and batches matched across modes. Learned
+positions kept the original PyTorch initialization and added 32,768
+trainable parameters to the 6,829,696 shared by all three models.
+
+The trainer selected checkpoints using five sampled validation batches every
+50 steps. We then rescored each selected and final checkpoint on all 4,633
+next-token targets from the same 47 held-out poems. Lower loss is better.
+The same validation split served for selection and scoring, so these are
+validation results rather than independent test estimates.
+
+| Encoding | Selected steps (seeds 42, 43, 44) | Mean selected validation | Mean final validation | Mean training, last 50 updates |
+|---|---|---:|---:|---:|
+| Learned absolute | 1300, 800, 750 | 5.9529 | 5.9483 | 5.1050 |
+| Fixed sinusoidal | 400, 800, 750 | 5.8464 | 5.9737 | 4.6415 |
+| RoPE | 400, 300, 250 | 5.5709 | 7.1358 | 0.6172 |
+
+All losses are in nats per BPE token. RoPE had the lowest selected validation
+loss on every seed. It also overfit fastest. By step 1,500, its training
+loss had fallen far below the others while its validation loss was highest
+on every seed. Learned and sinusoidal final losses were close and their
+ranking varied by seed. For this setup, use an early RoPE checkpoint.
+
+[Reproduction commands](docs/02-positional-encoding.md#reproduce-the-experiment).
+Local artifacts under `runs/dickinson-positions-bpe/` include `scores.csv`,
+`curves.png` and each run's checkpoints, logs and `sample-best.txt`.
 
 #### Generation-settings comparison (2026-12-10)
 

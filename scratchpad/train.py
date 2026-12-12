@@ -20,8 +20,8 @@ n_head
 n_layer
     Number of transformer blocks stacked in the model.
 Embedding
-    A learned vector representing a token ID. The model adds a position embedding
-    to each token embedding so it can also use the token's position in the sequence.
+    A learned vector representing a token ID. Position enters either through
+    an added vector or through rotations of the attention queries and keys.
 x / y
     A training example and its targets: y is x shifted one token to the left, so
     the model learns to predict the next token at every position.
@@ -37,7 +37,7 @@ import torch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from bpe_tokenizer import TiktokenBPETokenizer
 
-from model import GPT, GPTConfig
+from model import GPT, GPTConfig, POSITION_ENCODINGS
 from generate import generate
 
 def load_data(
@@ -152,7 +152,8 @@ def train(data_path, max_steps=5000, batch_size=64,
           n_layer=6, n_head=6, n_embd=384, block_size=256, seed=42,
           max_lr=1e-3, min_lr=1e-4, warmup_steps=100,
           eval_interval=100, eval_batches=20, output_dir=None,
-          train_fraction=0.9, resume_from=None, tokenizer_name="character"):
+          train_fraction=0.9, resume_from=None, tokenizer_name="character",
+          position_encoding="learned"):
     resume_checkpoint = None
     resume_path = None
     saved_micro_batch_size = None
@@ -169,6 +170,7 @@ def train(data_path, max_steps=5000, batch_size=64,
         n_head = saved_config.n_head
         n_embd = saved_config.n_embd
         block_size = saved_config.block_size
+        position_encoding = saved_config.position_encoding
         max_steps = saved_training["max_steps"]
         batch_size = saved_training["batch_size"]
         seed = saved_training["seed"]
@@ -234,9 +236,11 @@ def train(data_path, max_steps=5000, batch_size=64,
         n_layer=n_layer,
         n_head=n_head,
         n_embd=n_embd,
+        position_encoding=position_encoding,
     )
 
     model = GPT(config).to(device)
+    print(f"Position encoding: {position_encoding}")
     if resume_checkpoint is not None:
         model.load_state_dict(resume_checkpoint["model_state_dict"])
     print(f"Model: {n_layer} layers, {n_head} heads, {n_embd} embedding size, {vocab_size} vocab size")
@@ -282,6 +286,7 @@ def train(data_path, max_steps=5000, batch_size=64,
             "n_embd": n_embd,
             "block_size": block_size,
             "vocab_size": vocab_size,
+            "position_encoding": position_encoding,
         },
     }
     loss_log = {
@@ -467,6 +472,10 @@ def main():
     parser.add_argument("--block-size", type=int, default=256)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument(
+        "--position-encoding", choices=POSITION_ENCODINGS, default="learned",
+        help="How the model encodes token order (default: learned).",
+    )
+    parser.add_argument(
         "--tokenizer",
         choices=("character", "gpt2"),
         default="character",
@@ -512,6 +521,7 @@ def main():
             seed=args.seed,
             train_fraction=args.train_fraction,
             tokenizer_name=args.tokenizer,
+            position_encoding=args.position_encoding,
             max_lr=args.max_lr,
             min_lr=args.min_lr,
             warmup_steps=args.warmup_steps,

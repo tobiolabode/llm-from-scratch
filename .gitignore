@@ -9,8 +9,13 @@ wheels/
 # Virtual environments
 .venv
 
-# Scratchpads (working code, not committed)
+# Keep personal scratch work local, except the GPT trainer and its modules.
 **/scratchpad/
+!/scratchpad/
+/scratchpad/*
+!/scratchpad/train.py
+!/scratchpad/model.py
+!/scratchpad/generate.py
 
 # Training artifacts
 *.pt

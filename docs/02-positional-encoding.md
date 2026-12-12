@@ -61,43 +61,75 @@ letters? Which pair changes faster?
 
 ## Try it in GPT
 
-The current `wpe` starts with random values and learns them during training.
-For the fixed version, add this field at the end of `GPTConfig` in
-`scratchpad/model.py`.
+In [the model](../scratchpad/model.py), `GPTConfig.position_encoding` selects
+one of three ways to tell tokens apart. The trainer accepts the same choice
+through `--position-encoding`. Tokenization is an independent decision.
+
+| Choice | Where position enters | What training changes |
+| --- | --- | --- |
+| `learned` (default) | Add a row of `wpe` to each token | Each position has its own trainable row |
+| `sinusoidal` | Add a row of `wpe` to each token | The rows stay fixed |
+| `rope` | Rotate queries and keys inside every attention layer | Angles stay fixed while query and key projections learn |
+
+For the first two choices, the forward pass adds a vector to each token.
+Here is the fixed version written using the toy function.
 
 ```python
-    position_encoding: str = "learned"
+rows = [position_vector(p, config.n_embd) for p in range(config.block_size)]
+table = torch.tensor(rows)
+wpe = nn.Embedding.from_pretrained(table, freeze=True)
 ```
 
-Import `position_vector` from `positional_encoding` at the top of the file,
-or write your own version there. At the end of `GPT.__init__`, after weight
-tying, add the following.
+The actual implementation uses `position_angles` to compute all rows in
+parallel. It initializes the model in the original order before replacing
+or removing `wpe`. That keeps the random draws for the other weights and
+the next batch aligned across modes when you reset the seed.
+
+### RoPE uses the same angles to turn a vector
+
+Take one pair of query coordinates `(a, b)`. For position `p`, turn it by
+`angle = p / scale`. Each pair uses a different scale, just like the clock
+hands above. Here the width is the size of **one head**.
 
 ```python
-        if config.position_encoding == "sinusoidal":
-            rows = [position_vector(p, config.n_embd) for p in range(config.block_size)]
-            table = torch.tensor(rows)
-            self.transformer.wpe = nn.Embedding.from_pretrained(table, freeze=True)
+new_a = a * math.cos(angle) - b * math.sin(angle)
+new_b = a * math.sin(angle) + b * math.cos(angle)
 ```
 
-This builds the 256 × 384 table once. Replacing `wpe` after initialization
-lets both runs draw the same random starting weights for every other layer
-when you reset the seed. Freezing keeps the 98,304 position values fixed
-while the token embeddings and attention weights keep learning.
+Try `(a, b) = (1, 0)` and `angle = math.pi / 2`. The result is `(0, 1)`
+up to rounding. Its length is still one.
 
-Leave these lines in `forward` alone.
+Apply this to queries and keys after splitting them into heads. Keep values
+unchanged. Moving a query and key together by one position rotates both
+by the same extra angle, preserving their dot product for fixed input vectors.
+This is how the distance between positions enters the attention score.
 
-```python
-        tok_emb = self.transformer.wte(idx)    # (batch, time, 384)
-        pos_emb = self.transformer.wpe(pos)    # (1, time, 384) in scratchpad/model.py
-        x = tok_emb + pos_emb                  # (batch, time, 384)
+See the [Dickinson comparison](../TODO.md#dickinson-positional-encodings)
+for the BPE training settings and results.
+
+### Reproduce the experiment
+
+Run these commands from the repository root. Choose a new output directory
+for each experiment. The trainer refuses to overwrite an existing run.
+
+```bash
+root=runs/dickinson-positions-bpe-repeat
+for seed in 42 43 44; do
+  for mode in learned sinusoidal rope; do
+    .venv/bin/python scratchpad/train.py \
+      --data-path data/poetry.txt --train-fraction 0.899355659287 --tokenizer gpt2 \
+      --n-layer 2 --n-head 2 --n-embd 128 --block-size 256 --batch-size 4 \
+      --max-steps 1500 --eval-interval 50 --eval-batches 5 \
+      --seed "$seed" --position-encoding "$mode" --output-dir "$root/$mode-$seed"
+  done
+done
+.venv/bin/python experiments/compare_positions.py "$root"
 ```
 
-Every sequence in the batch uses the same position rows. The next block
-still receives 384 numbers per token.
-
-For the comparison, set `position_encoding="learned"` and then
-`position_encoding="sinusoidal"` in the `GPTConfig(...)` call in
-`scratchpad/train.py`. Train each from scratch with the same seed, data,
-and schedule. Use separate output directories and compare validation loss
-at matching steps. Loading a learned checkpoint would overwrite the fixed table.
+The trainer selects `checkpoint_best.pt` using five sampled batches every
+50 steps. The comparison script scores the selected, periodic and final
+checkpoints on identical consecutive blocks of the held-out poems, including
+the short last block. Each of the 4,633 next-token targets counts once.
+The CSV contains these scores, while the plot shows the trainer's loss curves.
+The sample in each run's `sample-best.txt` starts with `Hope is` and uses
+100 new BPE tokens, seed 123, temperature 0.8 and top-k 40.

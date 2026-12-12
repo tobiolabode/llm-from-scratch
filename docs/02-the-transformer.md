@@ -112,7 +112,9 @@ token IDs (B, T)
                           logits (B, T, 65)
 ```
 
-The position embedding is added to the token embedding — this is how the model knows word order. Without it, "the dog bit the man" and "the man bit the dog" would look identical.
+Both letters in `"aa"` look up the same row of `wte`. Adding different rows of `wpe` gives the first attention block a way to tell the two occurrences apart.
+
+Try the optional [positional encoding exercise](02-positional-encoding.md) to calculate these two rows by hand and swap the learned table for fixed sine and cosine values.
 
 ### Self-Attention
 

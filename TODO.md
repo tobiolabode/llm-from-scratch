@@ -31,6 +31,7 @@ Checkpoint and log filenames are reused by later runs, so copy or rename them if
 ## Experiments
 
 - [ ] Compare learned absolute position embeddings with fixed sinusoidal encodings using the same model and training setup.
+  - [ ] Add RoPE and compare to learned absolute and sinusoidal
 - [x] Compare several learning rates while keeping the dataset and model configuration fixed; record validation loss and sample outputs for each run.
 - [x] Plot training and validation loss from `loss_log.json` and use the curves to identify overfitting.
 - [x] Compare model sizes while keeping data amount fixed; note when validation loss stops improving.
